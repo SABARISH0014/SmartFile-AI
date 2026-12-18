@@ -1,0 +1,8 @@
+{
+  "name": "SmartFile AI",
+  "description": "AI-powered Windows file organization software with hybrid rule + Gemini Flash classification, SHA-256 duplicate detection, storage analytics, live folder monitoring, and transactional undo.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
