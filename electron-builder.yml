@@ -1,0 +1,62 @@
+appId: com.smartfileai.desktop
+productName: SmartFile AI
+copyright: Copyright © 2026 SmartFile AI
+directories:
+  output: release
+  buildResources: build
+files:
+  - dist/**/*
+  - dist-electron/**/*
+  - database/schema.sql
+  - package.json
+extraResources:
+  - from: database/schema.sql
+    to: database/schema.sql
+asar: true
+publish:
+  provider: generic
+  url: https://downloads.smartfileai.app/releases/win
+  channel: latest
+win:
+  icon: build/icon.ico
+  verifyUpdateCodeSignature: true
+  requestedExecutionLevel: asInvoker
+  target:
+    - target: nsis
+      arch:
+        - arm64
+        - x64
+    - target: portable
+      arch:
+        - arm64
+        - x64
+    - target: appx
+      arch:
+        - arm64
+        - x64
+nsis:
+  artifactName: SmartFileAI-Setup-${version}-${arch}.${ext}
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: SmartFile AI
+  uninstallDisplayName: SmartFile AI
+portable:
+  artifactName: SmartFileAI-Portable-${version}-${arch}.${ext}
+appx:
+  identityName: SmartFileAI.Desktop
+  applicationId: SmartFileAI.Desktop
+  displayName: SmartFile AI
+  publisher: CN=SmartFileAI
+  publisherDisplayName: SmartFile AI
+  backgroundColor: '#0F172A'
+  languages:
+    - en-US
+  capabilities:
+    - runFullTrust
+  minVersion: '10.0.19041.0'
+  maxVersionTested: '10.0.26100.0'
+  artifactName: SmartFileAI-${version}-${arch}.msix
+  electronUpdaterAware: false

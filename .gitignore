@@ -1,0 +1,17 @@
+node_modules/
+dist/
+dist-electron/
+release/
+.smartfile-data/
+coverage/
+.DS_Store
+*.log
+.env*
+!.env.example
+.vite/
+.cache/
+*.tsbuildinfo
+Thumbs.db
+Desktop.ini
+*.stackdump
+node_modules
