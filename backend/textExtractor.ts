@@ -1,7 +1,6 @@
 import fs from 'fs';
 import path from 'path';
 import mammoth from 'mammoth';
-import { PDFParse } from 'pdf-parse';
 
 const TEXT_EXTENSIONS = new Set([
   '.txt',
@@ -79,6 +78,7 @@ export async function extractMinimalFileText(
 
   try {
     if (ext === '.pdf') {
+      const { PDFParse } = await import('pdf-parse');
       const buffer = fs.readFileSync(filePath);
       const parser = new PDFParse({ data: buffer });
       try {

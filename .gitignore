@@ -8,4 +8,10 @@ coverage/
 *.log
 .env*
 !.env.example
-
+.vite/
+.cache/
+*.tsbuildinfo
+Thumbs.db
+Desktop.ini
+*.stackdump
+node_modules
