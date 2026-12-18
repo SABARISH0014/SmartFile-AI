@@ -127,10 +127,16 @@ export interface MonitoringRuleRecord {
 export interface MonitorEventRecord {
   id: string;
   rule_id: string | null;
-  event_type: 'add' | 'change' | 'unlink' | 'auto_organized' | 'skipped';
+  event_type: 'add' | 'change' | 'unlink' | 'auto_organized' | 'skipped' | 'error';
   file_path: string;
   detail: string;
   created_at: string;
+}
+
+export interface DesktopNotificationPayload {
+  type: 'scan_complete' | 'auto_organized' | 'error';
+  title: string;
+  body: string;
 }
 
 export interface AppSettings {

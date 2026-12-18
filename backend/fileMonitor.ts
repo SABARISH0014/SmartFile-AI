@@ -6,6 +6,7 @@ import { classifyByRules, runHybridClassification } from './classifier.ts';
 import { SmartFileDatabase } from './database.ts';
 import { buildOrganizationPlan, executeOrganizationBatch } from './organizer.ts';
 import { isPathInside, isTemporaryOrIncompleteFile, validateUserPath } from './pathSecurity.ts';
+import { DesktopNotificationPayload } from './types.ts';
 
 export class FileMonitoringService {
   private db: SmartFileDatabase;
@@ -14,11 +15,18 @@ export class FileMonitoringService {
   private watchers = new Map<string, FSWatcher>();
   private paused = false;
   private processingPaths = new Set<string>();
+  private onNotify?: (payload: DesktopNotificationPayload) => void;
 
-  constructor(db: SmartFileDatabase, appInstallDir: string, allowedRoots?: string[]) {
+  constructor(
+    db: SmartFileDatabase,
+    appInstallDir: string,
+    allowedRoots?: string[],
+    options?: { onNotify?: (payload: DesktopNotificationPayload) => void }
+  ) {
     this.db = db;
     this.appInstallDir = appInstallDir;
     this.allowedRoots = allowedRoots;
+    this.onNotify = options?.onNotify;
   }
 
   public isPaused(): boolean {
@@ -108,6 +116,21 @@ export class FileMonitoringService {
           event_type: 'unlink',
           file_path: filePath,
           detail: 'File removed or moved externally',
+        });
+      });
+      watcher.on('error', (err) => {
+        const msg = err instanceof Error ? err.message : 'Folder watcher error';
+        this.db.insertMonitorEvent({
+          id: crypto.randomUUID(),
+          rule_id: rule.id,
+          event_type: 'error',
+          file_path: check.resolved,
+          detail: msg,
+        });
+        this.onNotify?.({
+          type: 'error',
+          title: 'SmartFile AI Monitoring Error',
+          body: `${path.basename(check.resolved)}: ${msg}`,
         });
       });
 
@@ -238,9 +261,42 @@ export class FileMonitoringService {
               file_path: plan.items[0].conflictResolvedPath,
               detail: `Automatically organized to ${plan.items[0].relativeFolder}`,
             });
+            this.onNotify?.({
+              type: 'auto_organized',
+              title: 'SmartFile AI Auto-Organized',
+              body: `Moved ${base} to ${plan.items[0].relativeFolder}`,
+            });
+          } else if (res.failedCount > 0) {
+            const failMsg = res.failures[0]?.error || 'Auto-organization move failed';
+            this.db.insertMonitorEvent({
+              id: crypto.randomUUID(),
+              rule_id: rule.id,
+              event_type: 'error',
+              file_path: resolved,
+              detail: failMsg,
+            });
+            this.onNotify?.({
+              type: 'error',
+              title: 'SmartFile AI Auto-Organize Error',
+              body: `${base}: ${failMsg}`,
+            });
           }
         }
       }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Monitoring event processing failed';
+      this.db.insertMonitorEvent({
+        id: crypto.randomUUID(),
+        rule_id: rule.id,
+        event_type: 'error',
+        file_path: resolved,
+        detail: msg,
+      });
+      this.onNotify?.({
+        type: 'error',
+        title: 'SmartFile AI Monitoring Error',
+        body: `${base}: ${msg}`,
+      });
     } finally {
       setTimeout(() => {
         this.processingPaths.delete(resolved);

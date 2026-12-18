@@ -164,10 +164,37 @@ export function buildOrganizationPlan(
   };
 }
 
-function assertFileNotLocked(filePath: string): void {
-  // Open for read+write briefly without modifying to verify OS lock status on Windows/Linux
-  const fd = fs.openSync(filePath, 'r+');
-  fs.closeSync(fd);
+function prepareMovableFile(filePath: string): { restoreMode: number | null } {
+  const stat = fs.statSync(filePath);
+  let temporarilyWritable = false;
+
+  try {
+    const fd = fs.openSync(filePath, 'r+');
+    fs.closeSync(fd);
+    return { restoreMode: null };
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    const isReadOnlyBitCleared = (stat.mode & 0o200) === 0;
+    if ((code === 'EPERM' || code === 'EACCES') && isReadOnlyBitCleared) {
+      fs.chmodSync(filePath, stat.mode | 0o200);
+      temporarilyWritable = true;
+      try {
+        const fd = fs.openSync(filePath, 'r+');
+        fs.closeSync(fd);
+        return { restoreMode: stat.mode };
+      } catch (retryErr) {
+        if (temporarilyWritable) {
+          try {
+            fs.chmodSync(filePath, stat.mode);
+          } catch {
+            // ignore restore failure
+          }
+        }
+        throw retryErr;
+      }
+    }
+    throw err;
+  }
 }
 
 export function executeOrganizationBatch(
@@ -241,11 +268,12 @@ export function executeOrganizationBatch(
     const finalTarget = resolveUniquePath(candidateTarget).path;
     const targetDir = path.dirname(finalTarget);
 
+    let restoreMode: number | null = null;
     try {
       if (!fs.existsSync(srcCheck.resolved)) {
         throw new Error('Source file does not exist.');
       }
-      assertFileNotLocked(srcCheck.resolved);
+      ({ restoreMode } = prepareMovableFile(srcCheck.resolved));
 
       const stat = fs.statSync(srcCheck.resolved);
       fs.mkdirSync(targetDir, { recursive: true });
@@ -272,6 +300,14 @@ export function executeOrganizationBatch(
         }
       }
 
+      if (restoreMode !== null) {
+        try {
+          fs.chmodSync(finalTarget, restoreMode);
+        } catch {
+          // non-fatal if target FS ignores mode bits
+        }
+      }
+
       db.transaction(() => {
         db.updateFileLocation(item.fileId, finalTarget, 'organized', finalTarget);
         db.insertOperation({
@@ -289,6 +325,13 @@ export function executeOrganizationBatch(
 
       movedCount += 1;
     } catch (err) {
+      if (restoreMode !== null && fs.existsSync(srcCheck.resolved)) {
+        try {
+          fs.chmodSync(srcCheck.resolved, restoreMode);
+        } catch {
+          // ignore
+        }
+      }
       const msg = err instanceof Error ? err.message : 'File move failed';
       failedCount += 1;
       failures.push({ fileId: item.fileId, fileName: item.fileName, error: msg });

@@ -75,6 +75,9 @@ function restoreSingleOperation(
         if (existingFile) {
           db.updateFileLocation(op.file_id, restoreTarget, 'scanned', null);
         }
+        if (op.operation_type === 'quarantine') {
+          db.restoreDuplicateItemStatusByFileId(op.file_id);
+        }
       }
       db.insertOperation({
         id: crypto.randomUUID(),

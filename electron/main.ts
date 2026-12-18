@@ -1,5 +1,5 @@
 import 'dotenv/config';
-import { app, BrowserWindow, session } from 'electron';
+import { app, BrowserWindow, Notification, session } from 'electron';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -7,6 +7,7 @@ import { fileURLToPath } from 'url';
 import { SmartFileDatabase } from '../backend/database.ts';
 import { FileMonitoringService } from '../backend/fileMonitor.ts';
 import { FolderScanner } from '../backend/scanner.ts';
+import { DesktopNotificationPayload } from '../backend/types.ts';
 import { registerDatabaseIpc } from './ipc/database.ts';
 import { registerOrganizerIpc } from './ipc/organizer.ts';
 import { registerScannerIpc } from './ipc/scanner.ts';
@@ -20,24 +21,40 @@ let monitor: FileMonitoringService | null = null;
 
 function resolveAppPaths() {
   const isPackaged = app.isPackaged;
-  const appRoot = isPackaged ? process.resourcesPath : path.resolve(__dirname, '..');
-  const schemaPath = isPackaged
-    ? path.join(process.resourcesPath, 'database', 'schema.sql')
-    : path.join(appRoot, 'database', 'schema.sql');
+  const appRoot = isPackaged ? app.getAppPath() : path.resolve(__dirname, '..');
+  const resourcesRoot = isPackaged ? process.resourcesPath : appRoot;
+  const schemaPath = path.join(resourcesRoot, 'database', 'schema.sql');
+  const iconPath = path.join(appRoot, 'build', 'icon.png');
   const userDataDir = app.getPath('userData');
   const dbPath = path.join(userDataDir, 'smartfile.db');
   const defaultWorkspace = path.join(os.homedir(), 'Documents');
 
   return {
     appRoot,
+    resourcesRoot,
     schemaPath,
+    iconPath,
     dbPath,
     defaultWorkspace,
     appInstallDir: path.dirname(app.getPath('exe')),
   };
 }
 
-function createWindow() {
+function showDesktopNotification(payload: DesktopNotificationPayload, iconPath?: string): void {
+  try {
+    if (!Notification.isSupported()) return;
+    const notice = new Notification({
+      title: payload.title,
+      body: payload.body,
+      icon: iconPath && fs.existsSync(iconPath) ? iconPath : undefined,
+    });
+    notice.show();
+  } catch {
+    // Non-fatal if OS notification host is unavailable
+  }
+}
+
+function createWindow(iconPath?: string) {
   const preloadPath = path.join(__dirname, 'preload.cjs');
 
   mainWindow = new BrowserWindow({
@@ -46,6 +63,7 @@ function createWindow() {
     minWidth: 1120,
     minHeight: 720,
     title: 'SmartFile AI',
+    icon: iconPath && fs.existsSync(iconPath) ? iconPath : undefined,
     backgroundColor: '#0B0F17',
     autoHideMenuBar: true,
     webPreferences: {
@@ -58,10 +76,17 @@ function createWindow() {
     },
   });
 
-  // Restrict external navigation inside the desktop shell
-  mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-
   const devUrl = process.env.VITE_DEV_SERVER_URL;
+
+  // Restrict external navigation and popup windows inside the desktop shell
+  mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  mainWindow.webContents.on('will-navigate', (event, targetUrl) => {
+    const allowedPrefix = devUrl ? new URL(devUrl).origin : 'file://';
+    if (!targetUrl.startsWith(allowedPrefix)) {
+      event.preventDefault();
+    }
+  });
+
   if (devUrl) {
     mainWindow.loadURL(devUrl);
   } else {
@@ -74,6 +99,8 @@ function createWindow() {
   });
 }
 
+app.setAppUserModelId('com.smartfileai.desktop');
+
 app.whenReady().then(async () => {
   // Enforce clean permission denial for unexpected browser media/geo requests
   session.defaultSession.setPermissionRequestHandler((_wc, _permission, callback) => {
@@ -84,20 +111,31 @@ app.whenReady().then(async () => {
   fs.mkdirSync(path.dirname(paths.dbPath), { recursive: true });
 
   db = new SmartFileDatabase(paths.dbPath, paths.schemaPath, paths.defaultWorkspace);
-  const scanner = new FolderScanner(db, paths.appInstallDir);
-  monitor = new FileMonitoringService(db, paths.appInstallDir);
+  db.pruneExpiredHistory();
+
+  const notify = (payload: DesktopNotificationPayload) =>
+    showDesktopNotification(payload, paths.iconPath);
+
+  const scanner = new FolderScanner(db, paths.appInstallDir, { onNotify: notify });
+  monitor = new FileMonitoringService(db, paths.appInstallDir, undefined, { onNotify: notify });
 
   registerScannerIpc(scanner, () => mainWindow, paths.appInstallDir);
   registerOrganizerIpc(db, () => mainWindow, paths.appInstallDir);
   registerDatabaseIpc(db, monitor, paths.appInstallDir, paths.appRoot);
 
-  await monitor.syncWithRules().catch(() => {});
+  await monitor.syncWithRules().catch((err) => {
+    notify({
+      type: 'error',
+      title: 'SmartFile AI Monitoring Error',
+      body: err instanceof Error ? err.message : 'Unable to initialize folder watchers.',
+    });
+  });
 
-  createWindow();
+  createWindow(paths.iconPath);
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {
-      createWindow();
+      createWindow(paths.iconPath);
     }
   });
 });

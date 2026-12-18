@@ -8,14 +8,17 @@ files:
   - dist/**/*
   - dist-electron/**/*
   - database/schema.sql
+  - build/icon.png
   - package.json
 extraResources:
   - from: database/schema.sql
     to: database/schema.sql
 asar: true
 publish:
-  provider: generic
-  url: https://downloads.smartfileai.app/releases/win
+  provider: github
+  owner: SABARISH0014
+  repo: SmartFile-AI
+  releaseType: release
   channel: latest
 win:
   icon: build/icon.ico

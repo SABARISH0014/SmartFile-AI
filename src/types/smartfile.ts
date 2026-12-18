@@ -47,7 +47,7 @@ export interface RuntimeInfo {
 }
 
 export interface UpdateCheckResult {
-  status: 'up-to-date' | 'update-available' | 'dev-mode' | 'error';
+  status: 'up-to-date' | 'update-available' | 'dev-mode' | 'store-managed' | 'unavailable' | 'error';
   currentVersion: string;
   latestVersion?: string;
   channel: string;
@@ -159,7 +159,7 @@ export interface MonitoringRule {
 export interface MonitorEvent {
   id: string;
   rule_id: string | null;
-  event_type: 'add' | 'change' | 'unlink' | 'auto_organized' | 'skipped';
+  event_type: 'add' | 'change' | 'unlink' | 'auto_organized' | 'skipped' | 'error';
   file_path: string;
   detail: string;
   created_at: string;

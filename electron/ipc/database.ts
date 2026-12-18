@@ -1,5 +1,7 @@
 import crypto from 'crypto';
-import { app, ipcMain, IpcMainInvokeEvent } from 'electron';
+import fs from 'fs';
+import path from 'path';
+import { app, ipcMain } from 'electron';
 import pkg from 'electron-updater';
 import { runHybridClassification } from '../../backend/classifier.ts';
 import { SmartFileDatabase } from '../../backend/database.ts';
@@ -10,15 +12,9 @@ import { getRuntimeInfo } from '../../backend/runtimeInfo.ts';
 import { computeDashboardMetrics, computeStorageAnalysis } from '../../backend/storageAnalyzer.ts';
 import { extractMinimalFileText } from '../../backend/textExtractor.ts';
 import { AppSettings, FileRecord } from '../../backend/types.ts';
+import { assertValidSender } from './security.ts';
 
 const { autoUpdater } = pkg;
-
-function assertValidSender(event: IpcMainInvokeEvent): void {
-  const url = event.senderFrame?.url || '';
-  if (url && !url.startsWith('file://') && !url.startsWith('http://localhost:')) {
-    throw new Error('Unauthorized IPC sender origin');
-  }
-}
 
 export function registerDatabaseIpc(
   db: SmartFileDatabase,
@@ -40,46 +36,86 @@ export function registerDatabaseIpc(
 
   ipcMain.handle('db:getRuntimeInfo', (event) => {
     assertValidSender(event);
-    return { runtime: getRuntimeInfo(appRoot) };
+    return { runtime: getRuntimeInfo(appRoot, app.getVersion()) };
   });
 
   ipcMain.handle('updater:check', async (event) => {
     assertValidSender(event);
-    const info = getRuntimeInfo(appRoot);
+    const info = getRuntimeInfo(appRoot, app.getVersion());
+
+    if (process.windowsStore) {
+      return {
+        status: 'store-managed',
+        currentVersion: info.appVersion,
+        channel: info.updateChannel,
+        architecture: info.buildArchitecture,
+        message:
+          'Installed as a Microsoft Store (MSIX) package. Automatic updates are managed exclusively by Microsoft Store.',
+      };
+    }
+
     if (!app.isPackaged) {
       return {
         status: 'dev-mode',
         currentVersion: info.appVersion,
         channel: info.updateChannel,
         architecture: info.buildArchitecture,
-        message: `Running unpacked dev build v${info.appVersion} (${info.updateChannel}). Packaged installers check signed release metadata automatically.`,
+        message: `Running unpacked dev build v${info.appVersion} (${info.updateChannel}). Update checks run against GitHub Releases (SABARISH0014/SmartFile-AI) in packaged NSIS builds.`,
       };
     }
+
+    const updateConfigPath = path.join(process.resourcesPath, 'app-update.yml');
+    if (!fs.existsSync(updateConfigPath)) {
+      return {
+        status: 'unavailable',
+        currentVersion: info.appVersion,
+        channel: info.updateChannel,
+        architecture: info.buildArchitecture,
+        message:
+          'Automatic updates are unavailable in portable builds (no app-update.yml metadata). Download new releases from GitHub Releases.',
+      };
+    }
+
     try {
       autoUpdater.autoDownload = false;
+      autoUpdater.channel = `latest-${info.buildArchitecture}`;
       const result = await autoUpdater.checkForUpdates();
-      const latest = result?.updateInfo?.version || info.appVersion;
+      const latest = result?.updateInfo?.version;
+      if (!latest) {
+        return {
+          status: 'unavailable',
+          currentVersion: info.appVersion,
+          channel: `latest-${info.buildArchitecture}`,
+          architecture: info.buildArchitecture,
+          message: 'GitHub Releases did not return update metadata for this architecture.',
+        };
+      }
       const hasUpdate = latest !== info.appVersion;
       return {
         status: hasUpdate ? 'update-available' : 'up-to-date',
         currentVersion: info.appVersion,
         latestVersion: latest,
-        channel: info.updateChannel,
+        channel: `latest-${info.buildArchitecture}`,
         architecture: info.buildArchitecture,
         message: hasUpdate
-          ? `Update v${latest} available for ${info.updateChannel}.`
-          : `SmartFile AI v${info.appVersion} (${info.updateChannel}) is up to date.`,
+          ? `Update v${latest} is available for ${info.buildArchitecture} (channel latest-${info.buildArchitecture}).`
+          : `SmartFile AI v${info.appVersion} (${info.buildArchitecture}) is up to date.`,
       };
     } catch (err) {
+      const msg = err instanceof Error ? err.message : 'GitHub Releases feed unreachable.';
+      const isMissingRelease =
+        msg.includes('No published versions') ||
+        msg.includes('ERR_UPDATER_NO_PUBLISHED_VERSIONS') ||
+        msg.includes('ERR_UPDATER_CHANNEL_FILE_NOT_FOUND') ||
+        msg.includes('404');
       return {
-        status: 'error',
+        status: isMissingRelease ? 'unavailable' : 'error',
         currentVersion: info.appVersion,
-        channel: info.updateChannel,
+        channel: `latest-${info.buildArchitecture}`,
         architecture: info.buildArchitecture,
-        message:
-          err instanceof Error
-            ? `Update check unavailable: ${err.message}`
-            : 'Update feed not reachable.',
+        message: isMissingRelease
+          ? `Updates unavailable: no published release manifest found on GitHub (SABARISH0014/SmartFile-AI) for channel latest-${info.buildArchitecture}.`
+          : `Update check failed: ${msg}`,
       };
     }
   });
@@ -244,6 +280,7 @@ export function registerDatabaseIpc(
       incoming.quarantineFolder = check.resolved;
     }
     const updated = db.updateSettings(incoming);
+    db.pruneExpiredHistory(updated.historyRetentionDays);
     await monitor.syncWithRules();
     return { settings: updated };
   });

@@ -261,12 +261,28 @@ export function Settings({ mode, geminiConfigured, onSettingsUpdated }: Settings
                 <label className="block font-medium text-slate-600 dark:text-slate-400 mb-1.5">
                   Duplicate Quarantine Folder
                 </label>
-                <input
-                  type="text"
-                  value={settings.quarantineFolder}
-                  onChange={(e) => setSettings({ ...settings, quarantineFolder: e.target.value })}
-                  className="w-full h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 font-mono text-slate-900 dark:text-slate-100"
-                />
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    value={settings.quarantineFolder}
+                    onChange={(e) => setSettings({ ...settings, quarantineFolder: e.target.value })}
+                    className="flex-1 h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 font-mono text-slate-900 dark:text-slate-100"
+                  />
+                  {mode === 'desktop' && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const picked = await smartfileApi.selectDestinationFolder(
+                          settings.quarantineFolder
+                        );
+                        if (picked) setSettings({ ...settings, quarantineFolder: picked });
+                      }}
+                      className="h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 cursor-pointer"
+                    >
+                      Browse
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
           </section>

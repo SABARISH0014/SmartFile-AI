@@ -161,6 +161,10 @@ describe('SmartFile AI Core Engine Tests', () => {
     assert.equal(dupResult.groups[0].file_count, 2);
 
     const extraCopy = dupResult.groups[0].items.find((i) => !i.is_primary)!;
+    const snapshotsAfterDup = db.getStorageSnapshots();
+    assert.ok(snapshotsAfterDup.length >= 1);
+    assert.equal(snapshotsAfterDup[snapshotsAfterDup.length - 1].duplicate_bytes, dupResult.recoverableBytes);
+
     const qRes = quarantineDuplicateItems(db, [extraCopy.id], {
       appInstallDir: path.join(tmpRoot, 'app-bin'),
     });
@@ -169,6 +173,15 @@ describe('SmartFile AI Core Engine Tests', () => {
     const quarantinedFile = db.getFileById(extraCopy.file_id)!;
     assert.equal(quarantinedFile.status, 'quarantined');
     assert.equal(fs.existsSync(quarantinedFile.path), true);
+
+    const undoQ = undoBatch(db, qRes.batchId, {
+      appInstallDir: path.join(tmpRoot, 'app-bin'),
+    });
+    assert.equal(undoQ.restoredCount, 1);
+    assert.equal(fs.existsSync(extraCopy.file_path), true);
+    const restoredGroups = db.getDuplicateGroups();
+    const restoredItem = restoredGroups[0].items.find((i) => i.id === extraCopy.id)!;
+    assert.equal(restoredItem.status, 'active');
   });
 
   it('5. Filename conflict resolution never overwrites existing files', () => {
@@ -303,12 +316,67 @@ describe('SmartFile AI Core Engine Tests', () => {
       const updRes = await fetch(`${baseUrl}/api/updates/check`, { method: 'POST' });
       assert.equal(updRes.status, 200);
       const updJson = (await updRes.json()) as { status: string; channel: string };
-      assert.equal(updJson.status, 'up-to-date');
-      assert.ok(updJson.channel.includes('-'));
+      assert.equal(updJson.status, 'unavailable');
+      assert.ok(updJson.channel.startsWith('latest-'));
     } finally {
       await ctx.monitor.stopAll();
       ctx.db.close();
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
+  });
+
+  it('11. Safely moves read-only files, prunes externally deleted files on rescan, and enforces historyRetentionDays', async () => {
+    const repairDir = path.join(tmpRoot, 'repair-checks');
+    fs.mkdirSync(repairDir, { recursive: true });
+    const roPath = path.join(repairDir, 'readonly_spec.txt');
+    const tempDeletePath = path.join(repairDir, 'deleted_later.txt');
+    fs.writeFileSync(roPath, 'Immutable spec contents');
+    fs.writeFileSync(tempDeletePath, 'Will be deleted before second scan');
+    fs.chmodSync(roPath, 0o444);
+
+    let notifiedCount = 0;
+    const scanner = new FolderScanner(db, path.join(tmpRoot, 'app-bin'), {
+      onNotify: (n) => {
+        if (n.type === 'scan_complete') notifiedCount += 1;
+      },
+    });
+    await scanner.startScan([repairDir], { mode: 'desktop', asyncBackground: false });
+    assert.equal(notifiedCount, 1);
+    assert.ok(db.getFileByPath(roPath));
+    assert.ok(db.getFileByPath(tempDeletePath));
+
+    // Delete file externally and rescan -> stale SQLite record must be pruned
+    fs.unlinkSync(tempDeletePath);
+    await scanner.startScan([repairDir], { mode: 'desktop', asyncBackground: false });
+    assert.equal(db.getFileByPath(tempDeletePath), null);
+
+    // Organize read-only file cleanly and preserve read-only bit
+    const roRecord = db.getFileByPath(roPath)!;
+    const roPlan = buildOrganizationPlan(db, {
+      destinationRoot: organizedDir,
+      strategy: 'category',
+      fileIds: [roRecord.id],
+      appInstallDir: path.join(tmpRoot, 'app-bin'),
+    });
+    const moveRes = executeOrganizationBatch(db, roPlan.items, roPlan.destinationRoot, {
+      appInstallDir: path.join(tmpRoot, 'app-bin'),
+    });
+    assert.equal(moveRes.movedCount, 1);
+    const movedRo = db.getFileById(roRecord.id)!;
+    assert.equal(fs.existsSync(movedRo.path), true);
+    assert.equal(fs.statSync(movedRo.path).mode & 0o200, 0);
+    // Restore writable mode for temp cleanup
+    fs.chmodSync(movedRo.path, 0o644);
+
+    // Insert backdated operation and verify historyRetentionDays pruning removes it
+    db.db
+      .prepare(
+        `INSERT INTO organization_operations (id, batch_id, file_id, original_path, new_path, operation_type, file_size, status, created_at)
+         VALUES ('old-op-1', 'old-batch', NULL, 'a', 'b', 'move', 10, 'completed', datetime('now', '-400 days'))`
+      )
+      .run();
+    const pruned = db.pruneExpiredHistory(365);
+    assert.equal(pruned.deletedOperations, 1);
+    assert.equal(db.getOperationById('old-op-1'), null);
   });
 });

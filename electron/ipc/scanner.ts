@@ -1,13 +1,7 @@
-import { BrowserWindow, dialog, ipcMain, IpcMainInvokeEvent } from 'electron';
+import { BrowserWindow, dialog, ipcMain } from 'electron';
 import { FolderScanner } from '../../backend/scanner.ts';
 import { isProtectedSystemPath } from '../../backend/pathSecurity.ts';
-
-function assertValidSender(event: IpcMainInvokeEvent): void {
-  const url = event.senderFrame?.url || '';
-  if (url && !url.startsWith('file://') && !url.startsWith('http://localhost:')) {
-    throw new Error('Unauthorized IPC sender origin');
-  }
-}
+import { assertValidSender } from './security.ts';
 
 export function registerScannerIpc(
   scanner: FolderScanner,
@@ -17,10 +11,13 @@ export function registerScannerIpc(
   ipcMain.handle('scanner:selectFolders', async (event) => {
     assertValidSender(event);
     const win = getMainWindow();
-    const res = await dialog.showOpenDialog(win ?? undefined!, {
+    const dialogOpts: Electron.OpenDialogOptions = {
       title: 'Select Folders to Scan',
       properties: ['openDirectory', 'multiSelections'],
-    });
+    };
+    const res = win
+      ? await dialog.showOpenDialog(win, dialogOpts)
+      : await dialog.showOpenDialog(dialogOpts);
     if (res.canceled) return [];
     return res.filePaths.filter((p) => !isProtectedSystemPath(p, appInstallDir));
   });

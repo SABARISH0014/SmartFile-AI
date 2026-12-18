@@ -4,7 +4,7 @@ import path from 'path';
 import { classifyByRules } from './classifier.ts';
 import { SmartFileDatabase } from './database.ts';
 import { isPathInside, isTemporaryOrIncompleteFile, validateUserPath } from './pathSecurity.ts';
-import { FileRecord, ScanRecord } from './types.ts';
+import { DesktopNotificationPayload, FileRecord, ScanRecord } from './types.ts';
 
 export interface ActiveScanControl {
   scanId: string;
@@ -17,10 +17,16 @@ export class FolderScanner {
   private db: SmartFileDatabase;
   private appInstallDir: string;
   private activeControl: ActiveScanControl | null = null;
+  private onNotify?: (payload: DesktopNotificationPayload) => void;
 
-  constructor(db: SmartFileDatabase, appInstallDir: string) {
+  constructor(
+    db: SmartFileDatabase,
+    appInstallDir: string,
+    options?: { onNotify?: (payload: DesktopNotificationPayload) => void }
+  ) {
     this.db = db;
     this.appInstallDir = appInstallDir;
+    this.onNotify = options?.onNotify;
   }
 
   public getStatus(): { active: boolean; scan: ScanRecord | null } {
@@ -137,6 +143,7 @@ export class FolderScanner {
     const discoveredFiles: Array<Omit<FileRecord, 'updated_at'>> = [];
     const emptyFolders: Array<{ id: string; path: string }> = [];
     const visitedRealDirs = new Set<string>();
+    const seenPaths = new Set<string>();
 
     const flushBatch = () => {
       if (discoveredFiles.length > 0) {
@@ -254,6 +261,7 @@ export class FolderScanner {
             status: 'scanned',
             organized_path: null,
           });
+          seenPaths.add(fullPath);
           totalFiles += 1;
           totalBytes += stat.size;
 
@@ -291,6 +299,7 @@ export class FolderScanner {
           completed_at: new Date().toISOString(),
         });
       } else {
+        this.db.pruneMissingFilesUnderRoots(rootFolders, seenPaths);
         this.db.updateScan(control.scanId, {
           status: 'completed',
           total_files: totalFiles,
@@ -314,12 +323,24 @@ export class FolderScanner {
           duplicate_bytes: 0,
           category_breakdown_json: JSON.stringify(catBreakdown),
         });
+
+        this.onNotify?.({
+          type: 'scan_complete',
+          title: 'SmartFile AI Scan Complete',
+          body: `Indexed ${totalFiles} file${totalFiles === 1 ? '' : 's'} across ${rootFolders.length} folder${rootFolders.length === 1 ? '' : 's'}.`,
+        });
       }
     } catch (err) {
+      const errorMsg = err instanceof Error ? err.message : 'Scan failed';
       this.db.updateScan(control.scanId, {
         status: 'error',
-        error_message: err instanceof Error ? err.message : 'Scan failed',
+        error_message: errorMsg,
         completed_at: new Date().toISOString(),
+      });
+      this.onNotify?.({
+        type: 'error',
+        title: 'SmartFile AI Scan Error',
+        body: errorMsg,
       });
     } finally {
       this.activeControl = null;

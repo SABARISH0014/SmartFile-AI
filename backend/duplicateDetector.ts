@@ -96,6 +96,7 @@ export async function detectDuplicates(
   }
 
   db.replaceDuplicateGroups(effectiveScanId, toInsert);
+  db.updateLatestStorageSnapshotDuplicates(totalRecoverable, scanId ? effectiveScanId : undefined);
 
   return {
     groups: db.getDuplicateGroups(),

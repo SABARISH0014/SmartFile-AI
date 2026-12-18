@@ -77,7 +77,7 @@ export function formatWindowsVersion(
   return `${friendly}${osVer ? ` · ${osVer}` : ''} (Build ${build || release})`;
 }
 
-export function getRuntimeInfo(appRoot?: string): RuntimeInfo {
+export function getRuntimeInfo(appRoot?: string, appVersionOverride?: string): RuntimeInfo {
   const buildArchitecture = normalizeArchName(process.arch);
   const hostArchitecture = detectHostArchitecture(process.env, buildArchitecture);
   const cpus = os.cpus();
@@ -86,7 +86,7 @@ export function getRuntimeInfo(appRoot?: string): RuntimeInfo {
 
   return {
     appName: 'SmartFile AI',
-    appVersion: readPackageVersion(appRoot),
+    appVersion: appVersionOverride || readPackageVersion(appRoot),
     platform: process.platform,
     windowsVersion: formatWindowsVersion(),
     osRelease: os.release(),

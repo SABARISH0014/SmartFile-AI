@@ -47,6 +47,7 @@ export function createBackendApp(options: {
   }
 
   const db = new SmartFileDatabase(options.dbPath, options.schemaPath, options.baseWorkspaceDir);
+  db.pruneExpiredHistory();
   const scanner = new FolderScanner(db, options.appInstallDir);
   const monitor = new FileMonitoringService(db, options.appInstallDir, allowedRoots);
 
@@ -93,14 +94,14 @@ export function createBackendApp(options: {
   app.post('/api/updates/check', (_req: Request, res: Response) => {
     const info = getRuntimeInfo(options.appInstallDir);
     res.json({
-      status: 'up-to-date',
+      status: 'unavailable',
       currentVersion: info.appVersion,
-      channel: info.updateChannel,
+      channel: `latest-${info.buildArchitecture}`,
       architecture: info.buildArchitecture,
       message:
         options.mode === 'sandbox'
-          ? `Browser preview running v${info.appVersion} (${info.updateChannel}). Auto-updates run in packaged Windows ARM64/x64 desktop installers.`
-          : `Running v${info.appVersion} on ${info.updateChannel}.`,
+          ? `Browser preview running v${info.appVersion} (${info.updateChannel}). Auto-updates run against GitHub Releases (SABARISH0014/SmartFile-AI) in packaged Windows NSIS installers.`
+          : `Update checks are only available inside packaged Windows desktop installers (GitHub Releases: SABARISH0014/SmartFile-AI).`,
     });
   });
 
@@ -542,6 +543,7 @@ export function createBackendApp(options: {
       }
 
       const updated = db.updateSettings(incoming);
+      db.pruneExpiredHistory(updated.historyRetentionDays);
       await monitor.syncWithRules();
       res.json({ settings: updated });
     } catch (err) {

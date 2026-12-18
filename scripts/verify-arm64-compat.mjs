@@ -47,7 +47,7 @@ function scanForNative(dir, depth = 0) {
 }
 scanForNative('node_modules');
 
-// 3. Validate dual-architecture targets in electron-builder.yml
+// 3. Validate dual-architecture targets & GitHub updater in electron-builder.yml
 const requiredYamlSnippets = [
   'arm64',
   'x64',
@@ -56,17 +56,38 @@ const requiredYamlSnippets = [
   'SmartFileAI-${version}-${arch}.msix',
   'identityName: SmartFileAI.Desktop',
   'runFullTrust',
+  'provider: github',
+  'owner: SABARISH0014',
+  'repo: SmartFile-AI',
 ];
 for (const snippet of requiredYamlSnippets) {
   if (!builderYml.includes(snippet)) {
-    issues.push(`electron-builder.yml missing required dual-arch/MSIX config: ${snippet}`);
+    issues.push(`electron-builder.yml missing required dual-arch/MSIX/updater config: ${snippet}`);
   }
 }
 
-// 4. Validate required build scripts
+// 4. Validate required build scripts & metadata
+if (!pkg.author) {
+  issues.push('package.json missing required author metadata');
+}
 for (const script of ['dist:arm64', 'dist:x64', 'dist:all', 'dist:msix:arm64', 'dist:msix:x64']) {
   if (!pkg.scripts?.[script]) {
     issues.push(`package.json missing build script: ${script}`);
+  }
+}
+
+// 5. Validate Windows & MSIX binary icon assets
+const requiredAssets = [
+  'build/icon.ico',
+  'build/icon.png',
+  'build/appx/Square44x44Logo.png',
+  'build/appx/Square150x150Logo.png',
+  'build/appx/StoreLogo.png',
+  'build/appx/Wide310x150Logo.png',
+];
+for (const asset of requiredAssets) {
+  if (!fs.existsSync(asset) || fs.statSync(asset).size === 0) {
+    issues.push(`Missing or empty Windows packaging asset: ${asset}`);
   }
 }
 
@@ -80,3 +101,4 @@ console.log(`- Electron version: ${allDeps.electron}`);
 console.log('- SQLite engine: Node built-in node:sqlite (native on ARM64 & x64, zero .node addons)');
 console.log(`- Third-party runtime .node/.dll binaries found: ${nativeBinaries.length}`);
 console.log('- Targets verified: NSIS (arm64, x64), Portable (arm64, x64), MSIX/AppX (arm64, x64)');
+console.log('- Packaging icons verified: build/icon.ico + 4 MSIX PNG assets present');

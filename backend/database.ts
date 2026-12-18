@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { DatabaseSync } from 'node:sqlite';
+import { isPathInside } from './pathSecurity.ts';
 import {
   AppSettings,
   CategoryRecord,
@@ -409,6 +410,47 @@ export class SmartFileDatabase {
     this.db.prepare('DELETE FROM files WHERE scan_id = ?').run(scanId);
   }
 
+  public pruneMissingFilesUnderRoots(rootFolders: string[], seenPaths: Set<string>): number {
+    if (rootFolders.length === 0) return 0;
+    const rows = this.db
+      .prepare(`SELECT id, path FROM files WHERE status != 'quarantined'`)
+      .all() as Array<{ id: string; path: string }>;
+
+    const staleIds: string[] = [];
+    for (const row of rows) {
+      const underRoot = rootFolders.some((root) => isPathInside(row.path, root));
+      if (!underRoot) continue;
+      if (!seenPaths.has(row.path) && !fs.existsSync(row.path)) {
+        staleIds.push(row.id);
+      }
+    }
+
+    if (staleIds.length === 0) return 0;
+
+    const delFileStmt = this.db.prepare('DELETE FROM files WHERE id = ?');
+    const delDupItemStmt = this.db.prepare('DELETE FROM duplicate_items WHERE file_id = ?');
+
+    this.transaction(() => {
+      for (const id of staleIds) {
+        delDupItemStmt.run(id);
+        delFileStmt.run(id);
+      }
+      this.db
+        .prepare(
+          `DELETE FROM duplicate_groups
+           WHERE id IN (
+             SELECT g.id FROM duplicate_groups g
+             LEFT JOIN duplicate_items i ON i.group_id = g.id
+             GROUP BY g.id
+             HAVING COUNT(i.id) < 2
+           )`
+        )
+        .run();
+    });
+
+    return staleIds.length;
+  }
+
   // Empty Folders
   public replaceEmptyFolders(scanId: string, folders: Array<{ id: string; path: string }>): void {
     this.transaction(() => {
@@ -528,6 +570,36 @@ export class SmartFileDatabase {
     this.db.prepare('UPDATE duplicate_items SET status = ? WHERE id = ?').run(status, itemId);
   }
 
+  public restoreDuplicateItemStatusByFileId(fileId: string): void {
+    this.db
+      .prepare(`UPDATE duplicate_items SET status = 'active' WHERE file_id = ? AND status = 'quarantined'`)
+      .run(fileId);
+  }
+
+  public pruneExpiredHistory(retentionDays?: number): {
+    deletedOperations: number;
+    deletedMonitorEvents: number;
+  } {
+    const configuredDays = retentionDays ?? this.getSettings().historyRetentionDays;
+    const days = Math.max(1, Math.min(3650, Math.floor(Number(configuredDays) || 365)));
+    const modifier = `-${days} days`;
+    let deletedOperations = 0;
+    let deletedMonitorEvents = 0;
+
+    this.transaction(() => {
+      const opRes = this.db
+        .prepare(`DELETE FROM organization_operations WHERE created_at < datetime('now', ?)`)
+        .run(modifier);
+      const evtRes = this.db
+        .prepare(`DELETE FROM monitor_events WHERE created_at < datetime('now', ?)`)
+        .run(modifier);
+      deletedOperations = Number(opRes.changes || 0);
+      deletedMonitorEvents = Number(evtRes.changes || 0);
+    });
+
+    return { deletedOperations, deletedMonitorEvents };
+  }
+
   // Monitoring
   public getMonitoringRules(): MonitoringRuleRecord[] {
     return this.db
@@ -611,6 +683,21 @@ export class SmartFileDatabase {
         snapshot.duplicate_bytes,
         snapshot.category_breakdown_json
       );
+  }
+
+  public updateLatestStorageSnapshotDuplicates(duplicateBytes: number, scanId?: string): void {
+    const target = scanId
+      ? (this.db
+          .prepare('SELECT id FROM storage_snapshots WHERE scan_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1')
+          .get(scanId) as { id: string } | undefined)
+      : (this.db
+          .prepare('SELECT id FROM storage_snapshots ORDER BY created_at DESC, rowid DESC LIMIT 1')
+          .get() as { id: string } | undefined);
+
+    if (!target) return;
+    this.db
+      .prepare('UPDATE storage_snapshots SET duplicate_bytes = ? WHERE id = ?')
+      .run(Math.max(0, duplicateBytes), target.id);
   }
 
   public getStorageSnapshots(limit = 30): Array<{

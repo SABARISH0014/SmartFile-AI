@@ -1,17 +1,11 @@
-import { BrowserWindow, dialog, ipcMain, IpcMainInvokeEvent } from 'electron';
+import { BrowserWindow, dialog, ipcMain } from 'electron';
 import { SmartFileDatabase } from '../../backend/database.ts';
 import { detectDuplicates, quarantineDuplicateItems } from '../../backend/duplicateDetector.ts';
 import { buildOrganizationPlan, CustomPlanOverride, executeOrganizationBatch } from '../../backend/organizer.ts';
 import { isProtectedSystemPath } from '../../backend/pathSecurity.ts';
 import { OrganizationPlanItem, OrganizeStrategy } from '../../backend/types.ts';
 import { undoBatch, undoOperation } from '../../backend/undoManager.ts';
-
-function assertValidSender(event: IpcMainInvokeEvent): void {
-  const url = event.senderFrame?.url || '';
-  if (url && !url.startsWith('file://') && !url.startsWith('http://localhost:')) {
-    throw new Error('Unauthorized IPC sender origin');
-  }
-}
+import { assertValidSender } from './security.ts';
 
 export function registerOrganizerIpc(
   db: SmartFileDatabase,
@@ -21,11 +15,14 @@ export function registerOrganizerIpc(
   ipcMain.handle('organizer:selectDestination', async (event, defaultPath?: unknown) => {
     assertValidSender(event);
     const win = getMainWindow();
-    const res = await dialog.showOpenDialog(win ?? undefined!, {
+    const dialogOpts: Electron.OpenDialogOptions = {
       title: 'Select Destination Directory',
       defaultPath: typeof defaultPath === 'string' ? defaultPath : undefined,
       properties: ['openDirectory', 'createDirectory'],
-    });
+    };
+    const res = win
+      ? await dialog.showOpenDialog(win, dialogOpts)
+      : await dialog.showOpenDialog(dialogOpts);
     if (res.canceled || res.filePaths.length === 0) return null;
     const picked = res.filePaths[0];
     if (isProtectedSystemPath(picked, appInstallDir)) {
