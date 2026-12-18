@@ -66,6 +66,14 @@ export class SmartFileDatabase {
 
     const schemaSql = fs.readFileSync(schemaSqlPath, 'utf-8');
     this.db.exec(schemaSql);
+    const operationColumns = this.db
+      .prepare('PRAGMA table_info(organization_operations)')
+      .all() as Array<{ name: string }>;
+    if (!operationColumns.some((column) => column.name === 'created_directories_json')) {
+      this.db.exec(
+        "ALTER TABLE organization_operations ADD COLUMN created_directories_json TEXT NOT NULL DEFAULT '[]'"
+      );
+    }
     this.seedDefaults();
   }
 
@@ -475,8 +483,9 @@ export class SmartFileDatabase {
     this.db
       .prepare(
         `INSERT INTO organization_operations (
-          id, batch_id, file_id, original_path, new_path, operation_type, file_size, status, error_message
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          id, batch_id, file_id, original_path, new_path, operation_type, file_size, status, error_message,
+          created_directories_json
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         op.id,
@@ -487,7 +496,8 @@ export class SmartFileDatabase {
         op.operation_type,
         op.file_size,
         op.status,
-        op.error_message
+        op.error_message,
+        op.created_directories_json ?? '[]'
       );
   }
 

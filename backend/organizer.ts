@@ -221,6 +221,7 @@ export function executeOrganizationBatch(
     throw new Error(destCheck.reason || 'Destination directory rejected by path security policy.');
   }
 
+  let destinationRootCreated = !fs.existsSync(destCheck.resolved);
   fs.mkdirSync(destCheck.resolved, { recursive: true });
 
   const batchId = crypto.randomUUID();
@@ -276,6 +277,13 @@ export function executeOrganizationBatch(
       ({ restoreMode } = prepareMovableFile(srcCheck.resolved));
 
       const stat = fs.statSync(srcCheck.resolved);
+      const createdDirectories: string[] = [];
+      let directory = targetDir;
+      while (directory !== destCheck.resolved && isPathInside(directory, destCheck.resolved)) {
+        if (!fs.existsSync(directory)) createdDirectories.push(directory);
+        directory = path.dirname(directory);
+      }
+      if (destinationRootCreated) createdDirectories.push(destCheck.resolved);
       fs.mkdirSync(targetDir, { recursive: true });
 
       const opType: 'move' | 'rename' =
@@ -320,9 +328,11 @@ export function executeOrganizationBatch(
           file_size: stat.size,
           status: 'completed',
           error_message: null,
+          created_directories_json: JSON.stringify(createdDirectories),
         });
       });
 
+      destinationRootCreated = false;
       movedCount += 1;
     } catch (err) {
       if (restoreMode !== null && fs.existsSync(srcCheck.resolved)) {
@@ -346,6 +356,15 @@ export function executeOrganizationBatch(
         status: 'failed',
         error_message: msg,
       });
+    }
+  }
+
+  if (destinationRootCreated) {
+    try {
+      fs.rmdirSync(destCheck.resolved);
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if (code !== 'ENOENT' && code !== 'ENOTEMPTY' && code !== 'EEXIST') throw err;
     }
   }
 

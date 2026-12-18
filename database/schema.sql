@@ -61,6 +61,7 @@ CREATE TABLE IF NOT EXISTS organization_operations (
   file_size INTEGER NOT NULL DEFAULT 0,
   status TEXT NOT NULL DEFAULT 'completed', -- 'completed' | 'undone' | 'failed'
   error_message TEXT,
+  created_directories_json TEXT NOT NULL DEFAULT '[]',
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   undone_at TEXT
 );

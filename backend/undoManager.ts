@@ -2,13 +2,47 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { SmartFileDatabase } from './database.ts';
-import { resolveUniquePath, validateUserPath } from './pathSecurity.ts';
+import { isPathInside, resolveUniquePath, validateUserPath } from './pathSecurity.ts';
 import { OperationRecord } from './types.ts';
 
 export interface UndoResult {
   restoredCount: number;
   failedCount: number;
   failures: Array<{ operationId: string; path: string; error: string }>;
+}
+
+function getCreatedDirectories(operations: OperationRecord[]): string[] {
+  const directories = new Set<string>();
+  for (const operation of operations) {
+    if (!operation.created_directories_json) continue;
+    const parsed: unknown = JSON.parse(operation.created_directories_json);
+    if (!Array.isArray(parsed) || !parsed.every((item) => typeof item === 'string')) {
+      throw new Error(`Invalid created-directory history for operation ${operation.id}.`);
+    }
+    for (const directory of parsed) directories.add(path.resolve(directory));
+  }
+  return Array.from(directories).sort((a, b) => b.length - a.length);
+}
+
+function removeEmptyCreatedDirectories(
+  operations: OperationRecord[],
+  appInstallDir: string,
+  allowedRoots?: string[]
+): void {
+  const moveOperations = operations.filter(
+    (operation) => operation.operation_type === 'move' || operation.operation_type === 'rename'
+  );
+  for (const directory of getCreatedDirectories(moveOperations)) {
+    if (!moveOperations.some((operation) => isPathInside(operation.new_path, directory))) continue;
+    const check = validateUserPath(directory, { appInstallDir, allowedRoots });
+    if (!check.valid) continue;
+    try {
+      fs.rmdirSync(check.resolved);
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if (code !== 'ENOENT' && code !== 'ENOTEMPTY' && code !== 'EEXIST') throw err;
+    }
+  }
 }
 
 function restoreSingleOperation(
@@ -91,6 +125,12 @@ function restoreSingleOperation(
         error_message: null,
       });
     });
+
+    removeEmptyCreatedDirectories(
+      db.getOperationsByBatch(op.batch_id),
+      appInstallDir,
+      allowedRoots
+    );
 
     return { ok: true, restoredTo: restoreTarget };
   } catch (err) {

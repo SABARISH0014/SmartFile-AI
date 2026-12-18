@@ -23,6 +23,7 @@ export function Organizer({ mode, onOrganized, onNavigate }: OrganizerProps) {
   const [strategy, setStrategy] = useState<OrganizeStrategy>('ai_subject');
   const [planItems, setPlanItems] = useState<OrganizationPlanItem[]>([]);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [bulkFolder, setBulkFolder] = useState('');
   const [loading, setLoading] = useState(true);
   const [executing, setExecuting] = useState(false);
   const [showConfirm, setShowConfirm] = useState(false);
@@ -94,6 +95,16 @@ export function Organizer({ mode, onOrganized, onNavigate }: OrganizerProps) {
     [planItems, selectedIds]
   );
 
+  const applyBulkFolder = () => {
+    const folder = bulkFolder.trim();
+    if (!folder || selectedItems.length === 0) return;
+    setPlanItems((prev) =>
+      prev.map((item) =>
+        selectedIds.has(item.fileId) && !item.skip ? { ...item, relativeFolder: folder } : item
+      )
+    );
+  };
+
   const folderTreeSummary = useMemo(() => {
     const counts = new Map<string, number>();
     for (const item of selectedItems) {
@@ -154,6 +165,9 @@ export function Organizer({ mode, onOrganized, onNavigate }: OrganizerProps) {
                 </button>
               )}
             </div>
+            <p className="mt-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+              Choose a regular folder; drive roots and protected system or app folders are blocked.
+            </p>
           </div>
 
           <div>
@@ -273,8 +287,32 @@ export function Organizer({ mode, onOrganized, onNavigate }: OrganizerProps) {
 
       <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] overflow-hidden">
         <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
-          <div className="text-xs text-slate-500 dark:text-slate-400">
-            Edit target folder paths or filenames inline before approving. Conflicting filenames automatically receive unique suffixes.
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <label htmlFor="bulk-destination-folder" className="text-slate-500 dark:text-slate-400">
+              Move selected files to subfolder:
+            </label>
+            <input
+              id="bulk-destination-folder"
+              type="text"
+              value={bulkFolder}
+              onChange={(e) => setBulkFolder(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') applyBulkFolder();
+              }}
+              placeholder="e.g. Project X/Invoices"
+              className="h-8 w-48 px-2.5 rounded border border-slate-200 dark:border-slate-700 bg-transparent font-mono text-slate-700 dark:text-slate-300 focus:outline-none focus:border-blue-500"
+            />
+            <button
+              type="button"
+              disabled={!bulkFolder.trim() || selectedItems.length === 0}
+              onClick={applyBulkFolder}
+              className="h-8 px-3 rounded border border-slate-200 dark:border-slate-700 text-blue-600 dark:text-blue-400 disabled:opacity-50 cursor-pointer"
+            >
+              Apply to selected ({selectedItems.length})
+            </button>
+            <span className="text-slate-500 dark:text-slate-400">
+              Inline edits remain available. Conflicting filenames get unique suffixes.
+            </span>
           </div>
           <div className="flex items-center gap-3 text-xs">
             <button

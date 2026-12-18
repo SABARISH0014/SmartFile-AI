@@ -228,6 +228,59 @@ describe('SmartFile AI Core Engine Tests', () => {
     assert.equal(missingUndo.failedCount, 1);
   });
 
+  it('6a. Undo removes only destination folders created by the organization batch', async () => {
+    const undoTestRoot = path.join(tmpRoot, 'undo-directory-check');
+    const sourceRoot = path.join(undoTestRoot, 'source');
+    const destination = path.join(undoTestRoot, 'destination');
+    const testDb = new SmartFileDatabase(
+      path.join(undoTestRoot, 'data', 'test.db'),
+      SCHEMA_PATH,
+      undoTestRoot
+    );
+    fs.mkdirSync(sourceRoot, { recursive: true });
+    fs.mkdirSync(destination, { recursive: true });
+    fs.writeFileSync(path.join(sourceRoot, 'first.txt'), 'first');
+    fs.writeFileSync(path.join(sourceRoot, 'second.txt'), 'second');
+
+    try {
+      await new FolderScanner(testDb, path.join(undoTestRoot, 'app-bin')).startScan(
+        [sourceRoot],
+        { mode: 'desktop', asyncBackground: false }
+      );
+      const filesToOrganize = testDb.getFiles({ limit: 10 });
+      assert.equal(filesToOrganize.length, 2);
+
+      const preexistingFolder = path.join(destination, 'undo-preserve-existing');
+      const createdFolder = path.join(destination, 'undo-remove-created');
+      fs.mkdirSync(preexistingFolder);
+      const plan = buildOrganizationPlan(testDb, {
+        destinationRoot: destination,
+        fileIds: filesToOrganize.map((file) => file.id),
+        overrides: [
+          { fileId: filesToOrganize[0].id, relativeFolder: 'undo-remove-created/child' },
+          { fileId: filesToOrganize[1].id, relativeFolder: 'undo-preserve-existing/child' },
+        ],
+        appInstallDir: path.join(undoTestRoot, 'app-bin'),
+      });
+      const result = executeOrganizationBatch(testDb, plan.items, destination, {
+        appInstallDir: path.join(undoTestRoot, 'app-bin'),
+      });
+      assert.equal(result.movedCount, 2);
+      assert.equal(fs.existsSync(path.join(createdFolder, 'child')), true);
+      assert.equal(fs.existsSync(path.join(preexistingFolder, 'child')), true);
+
+      const undone = undoBatch(testDb, result.batchId, {
+        appInstallDir: path.join(undoTestRoot, 'app-bin'),
+      });
+      assert.equal(undone.restoredCount, 2);
+      assert.equal(fs.existsSync(createdFolder), false);
+      assert.equal(fs.existsSync(path.join(preexistingFolder, 'child')), false);
+      assert.equal(fs.existsSync(preexistingFolder), true);
+    } finally {
+      testDb.close();
+    }
+  });
+
   it('7. File monitoring ignores temp files, detects newly created files, and supports pause/resume', async () => {
     assert.equal(isTemporaryOrIncompleteFile('installer.crdownload'), true);
     assert.equal(isTemporaryOrIncompleteFile('~$doc.docx'), true);

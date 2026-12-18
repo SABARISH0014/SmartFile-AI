@@ -89,6 +89,7 @@ export interface OperationRecord {
   file_size: number;
   status: 'completed' | 'undone' | 'failed';
   error_message: string | null;
+  created_directories_json?: string;
   created_at: string;
   undone_at: string | null;
 }
